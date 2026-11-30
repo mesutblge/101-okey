@@ -13,6 +13,11 @@ const SIDE_RUN_MULT = 10;
 const SIDE_PAIR_MULT = 20;
 const OPEN_BONUS_SEC = 30;
 const SOZ_PENALTY = 101;
+const PAIR_BONUS = [[9, 200], [7, 100]];
+const RUN_BONUS = [[180, 200], [150, 100]];
+const OKEY_TAKE_PENALTY = 100;
+const OKEY_HAND_VALUE = 100;
+const FAIL_OPEN_PENALTY = 100;
 const NEXT_ROUND_SEC = 5;
 
 const game = {
@@ -114,18 +119,19 @@ function botOpenPlan(hand) {
   const okey = game.okey;
   const plan = botPlan(hand, okey);
   const total = plan.reduce((s, g) => s + g.value, 0);
-  if (total >= OPEN_MIN) {
+  const req = openReq();
+  if (total >= req.run) {
     let groups = plan.map(g => g.ids);
     while (hand.length - groups.flat().length < 1 && plan.length) {
       plan.sort((a, b) => b.value - a.value);
       const g = plan.pop();
-      if (total - g.value < OPEN_MIN) { groups = []; break; }
+      if (total - g.value < req.run) { groups = []; break; }
       groups = plan.map(x => x.ids);
     }
     if (groups.length) return { groups, pairs: false };
   }
-  const pairs = botTrim(hand.length, botPairs(hand, okey), PAIR_MIN);
-  if (pairs.length >= PAIR_MIN) return { groups: pairs, pairs: true };
+  const pairs = botTrim(hand.length, botPairs(hand, okey), req.pairs);
+  if (pairs.length >= req.pairs) return { groups: pairs, pairs: true };
   return null;
 }
 
@@ -136,6 +142,11 @@ function botLayPlan(p, hand) {
 }
 
 function botMeldPhase(p) {
+  if (!p.opened && game.sideTaken && game.sideSozOnly) {
+    const pairs = botTrim(p.hand.length, botPairs(p.hand, game.okey), openReq().pairs);
+    if (pairs.length >= openReq().pairs) actions.open(p, { groups: pairs, pairs: true });
+    return;
+  }
   if (!p.opened) {
     const plan = botOpenPlan(p.hand);
     if (plan) actions.open(p, plan);
@@ -151,6 +162,11 @@ function botWantsSide(p) {
   const t = prev && prev.discards[prev.discards.length - 1];
   if (!t) return false;
   const hand = [...p.hand, t];
+  if (prev.soz && !p.soz && !p.openedPairs) {
+    if (p.opened) return false;
+    const pairs = botTrim(hand.length, botPairs(hand, game.okey), openReq().pairs);
+    return pairs.length >= openReq().pairs && pairs.flat().includes(t.id);
+  }
   if (!p.opened) {
     const plan = botOpenPlan(hand);
     return !!plan && plan.groups.flat().includes(t.id);
@@ -340,11 +356,37 @@ function startRound() {
   game.turn = starter;
   game.turnPhase = 'play';
   game.sideTaken = null;
+  game.sideSozOnly = false;
   game.sideUndone = false;
+  game.openReq = { run: OPEN_MIN, pairs: PAIR_MIN };
+  game.failed = null;
   game.result = null;
   game.phase = 'playing';
   game.log = [];
   log(`${game.round}. el başladı. ${cur().name} 22 taşla başlıyor, bir taş atacak.`);
+}
+
+function openReq() {
+  if (!game.settings.doubling || !game.openReq) return { run: OPEN_MIN, pairs: PAIR_MIN };
+  return game.openReq;
+}
+
+function returnFailed() {
+  if (!game.failed) return;
+  const o = game.players.find(x => x.id === game.failed.owner);
+  if (o) o.hand.push(...game.failed.groups.flat());
+  game.failed = null;
+}
+
+function addBonus(p, amount, note) {
+  p.penalty -= amount;
+  p.penaltyNotes.push(`${note} (−${amount})`);
+  log(`${p.name}: ${note} → −${amount}`);
+}
+
+function sameTeam(a, b) {
+  if (!game.settings.teams || game.players.length !== 4) return false;
+  return game.players.indexOf(a) % 2 === game.players.indexOf(b) % 2;
 }
 
 function addPenalty(p, amount, note) {
@@ -354,10 +396,11 @@ function addPenalty(p, amount, note) {
 }
 
 function handSum(p) {
-  return p.hand.reduce((s, t) => s + O.faceValue(t, game.okey), 0);
+  return p.hand.reduce((s, t) => s + (O.isWild(t, game.okey) ? OKEY_HAND_VALUE : O.faceValue(t, game.okey)), 0);
 }
 
 function endRound(winner, mult, reasons = []) {
+  returnFailed();
   const st = game.settings;
   if (!st.doubling) { mult = 1; reasons = []; }
   const partner = winner && st.teams && game.players.length === 4
@@ -376,7 +419,7 @@ function endRound(winner, mult, reasons = []) {
       detail = p.soz ? 'Söz verdi, açmadı' : 'Açmadı';
     } else {
       const sum = handSum(p);
-      const k = (p.openedPairs && st.doubling ? 2 : 1) * mult;
+      const k = (p.openedPairs ? 2 : 1) * mult;
       base = sum * k;
       detail = `Elde ${sum}${k > 1 ? ` x${k}` : ''}`;
     }
@@ -411,6 +454,7 @@ function resetToLobby() {
   game.melds = [];
   game.log = [];
   game.sideTaken = null;
+  game.sideSozOnly = false;
   game.sideUndone = false;
   game.players = game.players.filter(p2 => !p2.left);
   game.players.forEach(p2 => { p2.total = 0; p2.hand = []; p2.discards = []; p2.opened = false; p2.openedPairs = false; p2.soz = false; p2.penalty = 0; });
@@ -431,9 +475,11 @@ function scheduleNextRound() {
 }
 
 function nextTurn() {
+  returnFailed();
   const p = cur();
   p.openedThisTurn = false;
   game.sideTaken = null;
+  game.sideSozOnly = false;
   game.sideUndone = false;
   if (game.pile.length === 0) {
     endRound(null, 1);
@@ -504,6 +550,7 @@ const actions = {
     if (game.sideTaken && p.hand.find(t => t.id === game.sideTaken)) {
       p.sideKept.push(game.sideTaken);
       game.sideTaken = null;
+      game.sideSozOnly = false;
     }
     log(`${p.name} söz verdi: çifte gidiyor.`);
   },
@@ -596,6 +643,8 @@ const actions = {
     const prev = game.players[prevIndex(game.turn)];
     if (!prev.discards.length) throw new Error('Yanda alınacak taş yok.');
     if (game.sideUndone) throw new Error('Geri bıraktığın taşı bu tur tekrar alamazsın.');
+    if (prev.soz && !p.soz && !p.openedPairs && p.opened)
+      throw new Error(`${prev.name} söz verdi: çift açmadıkça onun taşını yandan alamazsın.`);
     const t = prev.discards.pop();
     p.hand.push(t);
     game.sideFrom[t.id] = prev.id;
@@ -605,19 +654,23 @@ const actions = {
       log(`${p.name} söz ile yandan taş aldı.`);
     } else {
       game.sideTaken = t.id;
+      game.sideSozOnly = !!(prev.soz && !p.opened);
       log(`${p.name} yandan taş aldı.`);
+      if (game.sideSozOnly) log(`Uyarı: ${prev.name} söz verdi, bu taşla ${p.name} sadece çift açabilir.`);
     }
   },
 
   undoSide(p) {
     requireTurn(p, 'play');
     if (!game.sideTaken) throw new Error('Yandan alınmış taş yok.');
+    if (game.failed && game.failed.owner === p.id) returnFailed();
     if (p.openedThisTurn) throw new Error('Açtıktan sonra geri bırakılamaz.');
     const t = p.hand.find(x => x.id === game.sideTaken);
     if (!t) throw new Error('Taş artık elinde değil.');
     p.hand = p.hand.filter(x => x !== t);
     game.players[prevIndex(game.turn)].discards.push(t);
     game.sideTaken = null;
+    game.sideSozOnly = false;
     game.sideUndone = true;
     game.turnPhase = 'draw';
     log(`${p.name} yandan aldığı taşı geri bıraktı.`);
@@ -625,6 +678,7 @@ const actions = {
 
   open(p, { groups, pairs }) {
     requireTurn(p, 'play');
+    if (game.failed) throw new Error('Önce masadaki taşlarını geri topla.');
     if (!Array.isArray(groups) || !groups.length) throw new Error('Açılacak grup yok.');
     const all = groups.flat();
     if (new Set(all).size !== all.length) throw new Error('Aynı taş iki kez kullanılmış.');
@@ -642,11 +696,20 @@ const actions = {
     });
     const firstOpen = !p.opened;
     if (firstOpen) {
-      if (usePairs && solved.length < PAIR_MIN) throw new Error(`Çift açmak için en az ${PAIR_MIN} çift gerekli.`);
+      const req = openReq();
       const total = solved.reduce((s, x) => s + x.s.value, 0);
-      if (!usePairs && total < OPEN_MIN)
-        throw new Error(`Açmak için en az ${OPEN_MIN} gerekli (şu an ${total}).`);
       if (game.sideTaken && !all.includes(game.sideTaken)) throw new Error('Yandan aldığın taşı açtığın perlerde kullanmalısın.');
+      if (game.sideTaken && game.sideSozOnly && !usePairs) throw new Error('Söz verenin taşını aldın: bu taşla sadece çift açabilirsin. Çift aç ya da taşı geri bırak.');
+      const have = usePairs ? solved.length : total;
+      const need = usePairs ? req.pairs : req.run;
+      if (have < need) {
+        const what = usePairs ? `en az ${need} çift gerekli, ${have} çift açtı` : `en az ${need} gerekli, ${have} açtı`;
+        if (!game.settings.doubling) throw new Error(usePairs ? `Çift açmak için en az ${need} çift gerekli.` : `Açmak için en az ${need} gerekli (şu an ${total}).`);
+        game.failed = { owner: p.id, groups: solved.map(x => x.tiles) };
+        takeFromHand(p, all);
+        addPenalty(p, FAIL_OPEN_PENALTY, `Açamadı (${what})`);
+        return;
+      }
     }
     takeFromHand(p, all);
     for (const x of solved) {
@@ -655,6 +718,11 @@ const actions = {
     if (firstOpen) {
       p.opened = true;
       p.openedPairs = usePairs;
+      if (game.settings.doubling) {
+        const tot = solved.reduce((s, x) => s + x.s.value, 0);
+        if (usePairs) game.openReq.pairs = Math.max(game.openReq.pairs, solved.length + 1);
+        else game.openReq.run = Math.max(game.openReq.run, tot + 1);
+      }
       p.openedThisTurn = true;
       const total = solved.reduce((s, x) => s + x.s.value, 0);
       log(usePairs ? `${p.name} ${solved.length} çift ile açtı.` : `${p.name} ${total} ile açtı.`);
@@ -670,10 +738,18 @@ const actions = {
         addPenalty(giver, v * m, `Attığı taşla ${p.name} ${usePairs ? 'çift' : 'seri'} açtı (${v} x ${m})`);
       }
       p.sideKept = [];
+      const bonus = (usePairs ? PAIR_BONUS : RUN_BONUS).find(([min]) => (usePairs ? solved.length : total) >= min);
+      if (bonus) addBonus(p, bonus[1], usePairs ? `${solved.length} çift ile açtı` : `${total} ile açtı`);
     } else {
       log(`${p.name} yeni ${usePairs ? 'çift' : 'per'} indirdi.`);
     }
     if (extendTurn(OPEN_BONUS_SEC * 1000)) log(`${p.name} açtı: +${OPEN_BONUS_SEC} sn ek süre.`);
+  },
+
+  takeBack(p) {
+    if (!game.failed || game.failed.owner !== p.id) throw new Error('Geri toplanacak taş yok.');
+    returnFailed();
+    log(`${p.name} taşlarını geri topladı.`);
   },
 
   add(p, { tileId, meldId, swap }) {
@@ -690,6 +766,8 @@ const actions = {
       p.hand = p.hand.filter(t => t !== tile);
       p.hand.push(w);
       log(`${p.name} masadan okey aldı.`);
+      const owner = game.players.find(x => x.id === meld.owner);
+      if (owner && owner !== p && !sameTeam(owner, p)) addPenalty(owner, OKEY_TAKE_PENALTY, `Perindeki okeyi ${p.name} aldı`);
       return;
     }
     if (!opt.add) throw new Error('Bu taş bu pere işlenemez.');
@@ -701,6 +779,7 @@ const actions = {
 
   discard(p, { tileId }) {
     requireTurn(p, 'play');
+    if (game.failed && game.failed.owner === p.id) returnFailed();
     if (game.sideTaken && p.hand.find(t => t.id === game.sideTaken))
       throw new Error('Yandan aldığın taşı kullanmadan taş atamazsın. Kullan ya da geri bırak.');
     const tile = p.hand.find(t => t.id === tileId);
@@ -759,7 +838,7 @@ function view(p) {
     },
     players: game.players.map((x, i) => ({
       id: x.id, name: x.name, connected: isOnline(x), left: !!x.left, bot: !!x.bot,
-      count: (x.hand || []).length, opened: !!x.opened, openedPairs: !!x.openedPairs, soz: !!x.soz,
+      opened: !!x.opened, openedPairs: !!x.openedPairs, soz: !!x.soz,
       team: game.settings.teams && n === 4 ? i % 2 : null,
       discardTop: x.discards && x.discards.length ? x.discards[x.discards.length - 1] : null,
       discardCount: x.discards ? x.discards.length : 0,
@@ -778,7 +857,9 @@ function view(p) {
     chat: game.chat,
     result: game.result,
     history: game.history,
-    rules: { OPEN_MIN, PAIR_MIN }
+    rules: { OPEN_MIN, PAIR_MIN },
+    openReq: game.phase === 'lobby' ? null : openReq(),
+    failed: game.failed || null
   };
 }
 

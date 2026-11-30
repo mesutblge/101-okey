@@ -432,3 +432,6 @@ aside h3 { margin: 4px 0 2px; font-size: 14px; letter-spacing: 1px; text-transfo
 }
 .btns .isle { background: linear-gradient(#5be38a, #1f9a4c); border-color: #9ff2bb; color: #062a12; font-weight: 900; }
 .pile.can, .discard.takeable { touch-action: none; }
+.bonus { color: #7df0a2; font-weight: 700; }
+.mgroup.failed { border-color: rgba(255,90,70,.6); background: rgba(160,30,20,.25); }
+.mgroup.failed .mowner { background: #e0503b; color: #fff; }

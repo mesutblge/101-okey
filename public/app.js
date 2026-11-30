@@ -105,6 +105,7 @@
   }
 
   function OK() { return S && S.indicator ? Okey.okeyOf(S.indicator) : null; }
+  function REQ() { return (S && S.openReq) || { run: S.rules.OPEN_MIN, pairs: S.rules.PAIR_MIN }; }
   function help() { return !!(S && S.settings && S.settings.help); }
   function isWild(t) { return Okey.isWild(t, OK()); }
   function key(t) { return t.fake ? { color: OK().color, num: OK().num } : t; }
@@ -333,6 +334,11 @@
       <button class="link" data-act="leave">Çıkış</button></div>`;
   }
 
+  function penHTML(v) {
+    if (!v) return '';
+    return v > 0 ? ` · <span class="pen">ceza ${v}</span>` : ` · <span class="bonus">prim ${-v}</span>`;
+  }
+
   function avatarHTML(p, cls = '') {
     const ch = esc((p.name || '?').trim().charAt(0).toLocaleUpperCase('tr'));
     return `<div class="avatar ${p.connected === false ? 'off' : ''} ${cls}">${ch}</div>`;
@@ -341,18 +347,18 @@
   function handInfoHTML(info) {
     const me = S.me;
     if (me.spectator || S.phase !== 'playing') return '';
-    const val = t => t.fake ? OK().num : t.num;
+    const val = t => isWild(t) ? 100 : t.fake ? OK().num : t.num;
     const sum = ts => ts.reduce((s, t) => s + val(t), 0);
     const rest = used => { const ids = new Set(used.map(t => t.id)); return me.hand.filter(t => !ids.has(t.id)); };
-    const x2 = v => S.settings.doubling ? ` <span class="x2">×2 = ${v * 2}</span>` : '';
+    const x2 = v => ` <span class="x2">×2 = ${v * 2}</span>`;
     const parts = [];
     if (!me.opened) {
       if (!me.soz) {
         const left = sum(rest(info.melds.flat()));
-        parts.push(`Per: <b>${info.total}</b>${info.total >= S.rules.OPEN_MIN ? ` · açınca elde kalan <b>${left}</b>` : ''}`);
+        parts.push(`Per: <b>${info.total}</b>${info.total >= REQ().run ? ` · açınca elde kalan <b>${left}</b>` : ''}`);
       }
       const leftP = sum(rest(info.pairs.flat()));
-      parts.push(`Çift: <b>${info.pairs.length}</b>${info.pairs.length >= S.rules.PAIR_MIN ? ` · elde kalan <b>${leftP}</b>${x2(leftP)}` : ''}`);
+      parts.push(`Çift: <b>${info.pairs.length}</b>${info.pairs.length >= REQ().pairs ? ` · elde kalan <b>${leftP}</b>${x2(leftP)}` : ''}`);
     } else {
       const rem = sum(me.hand);
       parts.push(`Elde kalan: <b>${rem}</b>${me.openedPairs ? x2(rem) : ''}`);
@@ -378,8 +384,8 @@
       ${bubbleHTML(p.id)}
       <div class="seathead">${avatarHTML(p)}
         <div class="pmeta"><div class="pname">${esc(p.name)}${partner ? ' <small>(eşin)</small>' : ''}</div>
-          <div class="pinfo">${p.count} taş · ${stateBadge(p)}</div>
-          <div class="pinfo">Toplam <b>${p.total}</b>${p.penalty ? ` · <span class="pen">ceza ${p.penalty}</span>` : ''}</div></div></div>
+          <div class="pinfo">${stateBadge(p)}</div>
+          <div class="pinfo">Toplam <b>${p.total}</b>${penHTML(p.penalty)}</div></div></div>
       ${active ? timerHTML() : ''}
       <div class="discard ${takeable ? 'takeable' : ''}" ${takeable ? 'data-act="takeSide" data-drag="side" title="Yandan al (tıkla ya da ıstakaya sürükle)"' : ''}>
         <div class="dtile">${tileHTML(p.discardTop)}</div><small>${p.discardCount ? p.discardCount + ' atılan' : 'atılan yok'}</small>
@@ -461,7 +467,10 @@
     }).join('');
     const hint = help() && canIsle() && S.melds.some(m => m.type !== 'pair')
       ? '<div class="isle-hint">İşlemek için taşını bir pere sürükle ya da taşa tıkla, sonra pere tıkla · uygun perler yeşil yanar</div>' : '';
-    return hint + (html || '<div class="empty-melds">Henüz kimse açmadı</div>');
+    const fp = S.failed && S.players.find(p => p.id === S.failed.owner);
+    const failed = fp ? `<div class="mgroup failed"><div class="mowner">${esc(fp.name)} · açamadı</div><div class="mlist">${S.failed.groups.map(g =>
+      `<div class="meld">${g.map(t => tileHTML(t, { small: true })).join('')}</div>`).join('')}</div></div>` : '';
+    return hint + failed + (html || (failed ? '' : '<div class="empty-melds">Henüz kimse açmadı</div>'));
   }
 
   function statusHTML(myTurn, curName) {
@@ -496,8 +505,13 @@
     const ok = cond => canPlay && cond ? '' : 'disabled';
     let openBtns = '';
     if (!me.opened) {
-      openBtns = (me.soz ? '' : `<button class="primary" data-act="open" ${ok(info.total >= S.rules.OPEN_MIN)}>Aç${cnt(info.total)}</button>`)
-        + `<button class="primary" data-act="openPairs" ${ok(info.pairs.length >= S.rules.PAIR_MIN)}>Çift aç${cnt(info.pairs.length)}</button>`;
+      const req = REQ();
+      const kat = !!S.settings.doubling;
+      const failedMine = !!(S.failed && S.failed.owner === me.id);
+      const okOpen = cond => canPlay && !failedMine && (kat || cond) ? '' : 'disabled';
+      openBtns = (me.soz ? '' : `<button class="primary" data-act="open" ${okOpen(info.total >= req.run)}>Aç (${info.total}/${req.run})</button>`)
+        + `<button class="primary" data-act="openPairs" ${okOpen(info.pairs.length >= req.pairs)}>Çift aç (${info.pairs.length}/${req.pairs})</button>`;
+      if (failedMine && canPlay) openBtns = '<button class="warn" data-act="takeBack">Geri topla</button>' + openBtns;
       if (!me.soz && playing && myTurn) openBtns += '<button data-act="soz">Söz ver (çifte gidiyorum)</button>';
     } else if (me.openedPairs) {
       openBtns = `<button class="primary" data-act="openPairs" ${ok(info.pairs.length)}>Çift indir${cnt(info.pairs.length)}</button>`;
@@ -562,7 +576,7 @@
         <div class="mybar ${myTurn && playing ? 'turn' : ''}">
           ${avatarHTML(me, myTurn && playing ? 'glow' : '')}
           <div class="mymeta">${bubbleHTML(me.id)}<div class="pname">${esc(me.name)} ${myTurn && playing ? '<span class="turnchip inline">SIRA SENDE</span>' : ''}</div>
-            <div class="pinfo">${stateBadge(me, true)} · Toplam <b>${myP.total}</b>${myP.penalty ? ` · <span class="pen">ceza ${myP.penalty}</span>` : ''}</div></div>
+            <div class="pinfo">${stateBadge(me, true)} · Toplam <b>${myP.total}</b>${penHTML(myP.penalty)}</div></div>
           <div class="status">${statusHTML(myTurn, curP ? curP.name : '')}${myTurn ? timerHTML() : ''}</div>
           ${handInfoHTML(info)}
           <div class="btns">${openBtns}${isleBtn}${sideBtn}${arrangeBtns}</div>
@@ -590,16 +604,16 @@
         <h3>Olaylar</h3>
         <div class="log">${S.log.slice().reverse().map(l => `<div>${esc(l.msg)}</div>`).join('')}</div>
         <details class="rules"><summary>Kurallar</summary>
-          Açmak için ${S.rules.OPEN_MIN} puan ya da ${S.rules.PAIR_MIN} çift. Istakada boşlukla ayrılan her grup bir per sayılır. 1 sadece serinin başında olur (1-2-3), 12-13-1 geçersiz.
+          Açmak için ${S.rules.OPEN_MIN} puan ya da ${S.rules.PAIR_MIN} çift.${S.settings.doubling ? ' Katlamalı: her açış barajı yükseltir (120 ile açıldıysa sonraki en az 121, 5 çift açıldıysa sonraki en az 6 çift); barajın altında açmaya çalışan 100 ceza yer, taşlarını Geri topla ile alır.' : ''} Istakada boşlukla ayrılan her grup bir per sayılır. 1 sadece serinin başında olur (1-2-3), 12-13-1 geçersiz.
           İşlemek için taşı masadaki pere sürükle; açtığın turda da işleyebilirsin. Okey ve işlek taş atmak 101 ceza.
           Perdeki (aynı sayı) okeyi almak için eksik renklerin hepsini koymalısın: 11-11-okey'de önce bir 11 işlenir, ikinci 11 ile okey alınır.
           Taşı ters çevirmek için ıstakada basılı tut${help() ? ' (yardımlıda okey ters gelir)' : ''}.
           Biri senin attığın taşı yandan alıp onunla açarsa ceza SANA yazılır: seri ×10, çift ×20 (taşın değeri).
           Söz veren çifte gider, yandan aldığını açmadan tutabilir; çift açınca o taşları atanlara ×20 ceza yazılır. Söz verip el sonuna kadar açamazsan açmama cezasına ek +101 ceza yazılır.
           Bu ceza sadece ilk açışta yazılır; açtıktan sonra yandan alıp işlemek ya da per/çift indirmek cezasızdır.
-          Masadaki per, seri ya da çiftteki okeyi, okeyin yerini tuttuğu gerçek taşı koyarak alabilirsin.
-          Bitiren −101. Açmayan 202, açan elindeki taşların toplamını yazar.
-          ${S.settings.doubling ? 'Katlamalı: okeyle, elden ya da çiftle bitirmek puanları ikiye katlar, çift açan kaybedenin eli ×2.' : 'Katlamasız: katlama yok.'}
+          Masadaki per, seri ya da çiftteki okeyi, okeyin yerini tuttuğu gerçek taşı koyarak alabilirsin. Rakibin perindeki okeyi alırsan o rakibe 100 ceza yazılır (kendi ya da eşinin perinden alırsan ceza yok). Açış primi: 7 çift −100, 9 çift −200; 150 ve üstü −100, 180 ve üstü −200. Söz verenin attığı taşı yandan sadece çift açan ya da çifte gidecek olan alabilir.
+          Bitiren −101. Açmayan 202, açan elindeki taşların toplamını yazar (elde kalan okey 100 sayılır).
+          ${S.settings.doubling ? 'Katlamalı: okeyle, elden ya da çiftle bitirmek puanları ikiye katlar.' : 'Katlamasız: bitirme katlaması yok.'} Çift açanın elinde kalan her modda ×2 sayılır.
           ${teams ? 'Eşli: bitirenin eşi el puanı yazmaz, takım puanı toplanır.' : ''}</details>
         ${S.phase === 'roundEnd' ? '<button data-act="showResult">El sonucunu göster</button>' : ''}
         ${spect ? '<button class="link" data-act="leave">İzlemeyi bırak (çıkış)</button>' : '<button class="link danger" data-act="leave">Oyundan çık</button>'}
@@ -848,6 +862,7 @@
     if (a === 'draw') return act('draw');
     if (a === 'takeSide') return act('takeSide');
     if (a === 'undoSide') return act('undoSide');
+    if (a === 'takeBack') return act('takeBack');
     if (a === 'open') return doOpen(false);
     if (a === 'openPairs') return doOpen(true);
     if (a === 'isleAll') return isleAll();
