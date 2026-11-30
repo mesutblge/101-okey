@@ -52,6 +52,10 @@ Başka port için: `set PORT=4000 && node server.js`
 - Oyun dosyaları güncellenince (sunucu yeniden başlatılsa da başlatılmasa da) açık sayfalar kendini otomatik yeniler, ıstaka dizilimi korunur.
 - Sayfa yenilense ya da bağlantı kopsa bile aynı tarayıcıdan oyuna devam edilir. Başka cihazdan aynı isimle girersen yerine dönersin.
 
+## Telefonda oynamak
+
+Telefondan aynı adrese girilir; oyun **yatay** (yan) ekranda oynanır. Telefon dikey tutulursa "Telefonu yan çevir" uyarısı ve "Tam ekran aç" butonu çıkar (Android Chrome'da tam ekranla birlikte yatay kilitlenir; iPhone'da telefonu yan çevirmek yeterli). Yatayda masa, açılan perler, butonlar ve iki sıralı ıstaka kaydırmadan tek ekrana sığar. Puanlar, sohbet, olaylar, radyo, tam ekran ve çıkış butonları sağ üstteki **☰** menüsündedir; okunmamış sohbet mesajı sayısı bu butonda görünür. Taşlar parmakla sürüklenir, okeyi ters çevirmek için basılı tutulur.
+
 ## Sohbet ve puanlar
 
 Oyun ekranında sağ panelin üstünde iki buton var. **▼ Puanlar** el el puan tablosunu açar/kapatır (varsayılan kapalı). **💬 Sohbet** masadaki sohbeti açar; kapalıyken gelen mesaj sayısı butonda kırmızı yazar. Mesaj yazıp Enter ya da "Gönder". Yazdığın mesaj 6 sn boyunca isminin üstünde balon içinde görünür (oyuncular için; izleyiciler de yazabilir, sadece sohbette görünür). En fazla 200 karakter. Sohbet lobiye dönülünce ya da yeni oyun başlayınca sıfırlanır. Hangi panelin açık olduğu tarayıcıda hatırlanır.

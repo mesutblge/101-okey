@@ -106,6 +106,7 @@
 
   function OK() { return S && S.indicator ? Okey.okeyOf(S.indicator) : null; }
   function REQ() { return (S && S.openReq) || { run: S.rules.OPEN_MIN, pairs: S.rules.PAIR_MIN }; }
+  function isPhone() { return window.matchMedia('(max-height: 520px) and (orientation: landscape)').matches; }
   function help() { return !!(S && S.settings && S.settings.help); }
   function isWild(t) { return Okey.isWild(t, OK()); }
   function key(t) { return t.fake ? { color: OK().color, num: OK().num } : t; }
@@ -272,6 +273,7 @@
   }
 
   function render() {
+    document.body.classList.toggle('in-game', !!(token && S && S.phase !== 'lobby'));
     if (!token) return renderJoin();
     if (!S) { app.innerHTML = '<div class="card">Bağlanıyor…</div>'; return; }
     if (S.phase === 'lobby') renderLobby(); else { renderGame(); tickTimers(); }
@@ -512,7 +514,7 @@
       openBtns = (me.soz ? '' : `<button class="primary" data-act="open" ${okOpen(info.total >= req.run)}>Aç (${info.total}/${req.run})</button>`)
         + `<button class="primary" data-act="openPairs" ${okOpen(info.pairs.length >= req.pairs)}>Çift aç (${info.pairs.length}/${req.pairs})</button>`;
       if (failedMine && canPlay) openBtns = '<button class="warn" data-act="takeBack">Geri topla</button>' + openBtns;
-      if (!me.soz && playing && myTurn) openBtns += '<button data-act="soz">Söz ver (çifte gidiyorum)</button>';
+      if (!me.soz && playing && myTurn) openBtns += '<button data-act="soz">Söz ver<span class="long"> (çifte gidiyorum)</span></button>';
     } else if (me.openedPairs) {
       openBtns = `<button class="primary" data-act="openPairs" ${ok(info.pairs.length)}>Çift indir${cnt(info.pairs.length)}</button>`;
     } else {
@@ -546,7 +548,8 @@
     const showResult = S.phase === 'roundEnd' && S.result && resultHiddenRound !== S.roundId;
     const chat = S.chat || [];
     const lastChatId = chat.length ? chat[chat.length - 1].id : 0;
-    if (chatSeenId === null || lastChatId < chatSeenId || panel === 'chat') chatSeenId = lastChatId;
+    const chatVisible = panel === 'chat' && (!isPhone() || document.body.classList.contains('side-open'));
+    if (chatSeenId === null || lastChatId < chatSeenId || chatVisible) chatSeenId = lastChatId;
     const unread = chat.filter(m => m.id > chatSeenId && m.from !== me.id).length;
     const prevIn = document.getElementById('chatin');
     const keepIn = prevIn ? { v: prevIn.value, f: document.activeElement === prevIn, s: prevIn.selectionStart, e: prevIn.selectionEnd } : null;
@@ -555,6 +558,8 @@
     const prevScroll = prevLog ? prevLog.scrollTop : 0;
 
     app.innerHTML = `<div id="game">
+      <button class="sidebtn" data-act="toggleSide" aria-label="Menü">☰${unread ? `<span class="unread">${unread}</span>` : ''}</button>
+      <div class="side-backdrop" data-act="toggleSide"></div>
       <div class="table">
       ${S.players.filter(p => p.rel !== 0).map(p => seatHTML(p, pos[p.rel], myTurn)).join('')}
       <div class="center">
@@ -587,6 +592,7 @@
         </div>
       </div>`}
       <aside>
+        <div class="phone-only phone-tools"><button data-act="fullscreen">⛶ Tam ekran</button><button data-act="radio">📻 Radyo</button></div>
         ${S.spectators.length ? `<div class="spectlist">İzleyiciler: ${S.spectators.map(x => esc(x.name)).join(', ')}</div>` : ''}
         <div class="paneltabs">
           <button class="ptab ${panel === 'scores' ? 'on' : ''}" data-act="panelScores"><span class="caret">${panel === 'scores' ? '▲' : '▼'}</span> Puanlar</button>
@@ -710,6 +716,16 @@
     const m = document.getElementById('gameModal');
     if (e.key === 'Escape' && m) m.remove();
   });
+
+  function goFullscreen() {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    const lock = () => { try { const p = screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
+    if (document.fullscreenElement || document.webkitFullscreenElement) return lock();
+    if (!req) return toast('Bu tarayıcı tam ekranı desteklemiyor, telefonu yan çevirmen yeterli.');
+    try { const p = req.call(el); if (p && p.then) p.then(lock).catch(() => {}); else lock(); } catch (e) {}
+  }
+  document.addEventListener('click', e => { if (e.target.closest('#fsBtn')) goFullscreen(); });
 
   function doLeave(inGame) {
     if (es) { es.close(); es = null; }
@@ -872,6 +888,9 @@
     if (a === 'showResult') { resultHiddenRound = null; return render(); }
     if (a === 'panelScores') return setPanel('scores');
     if (a === 'panelChat') return setPanel('chat');
+    if (a === 'toggleSide') { document.body.classList.toggle('side-open'); return render(); }
+    if (a === 'fullscreen') return goFullscreen();
+    if (a === 'radio') { document.body.classList.remove('side-open'); render(); const rb = document.getElementById('radioBtn'); if (rb) rb.click(); return; }
   });
 
   app.addEventListener('submit', async e => {
